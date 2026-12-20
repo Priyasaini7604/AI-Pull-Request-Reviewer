@@ -1,1 +1,10 @@
 # Dependencies are added step by step, with pinned versions, as each step needs them.
+
+# Step 1: webhook server
+fastapi==0.115.8
+uvicorn==0.34.0
+python-dotenv==1.0.1
+
+# Step 1: tests (httpx is required by FastAPI's TestClient)
+pytest==8.3.4
+httpx==0.28.1

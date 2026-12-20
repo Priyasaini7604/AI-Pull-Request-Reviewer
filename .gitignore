@@ -1,0 +1,18 @@
+# Secrets: real values live here, never commit (.env.example IS committed)
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Test / tool caches
+.pytest_cache/
+
+# Local SQLite database (created by app/db.py in a later step)
+*.db
+*.sqlite3
+
+# Claude Code local settings
+.claude/settings.local.json
