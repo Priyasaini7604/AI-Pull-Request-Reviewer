@@ -54,6 +54,26 @@ def get_pr_head_sha(gh: Github, repo_full_name: str, pr_number: int) -> str:
     return gh.get_repo(repo_full_name).get_pull(pr_number).head.sha
 
 
+def post_review(gh: Github, repo_full_name: str, pr_number: int, head_sha: str,
+                body: str, comments: list[dict], fallback_body: str) -> None:
+    """Post ONE review on the PR. Event is COMMENT: a bot must never approve or block a merge.
+
+    GitHub validates every inline comment and rejects the WHOLE review (422) if even one
+    line is not part of the diff. We pre-check lines, but if GitHub still disagrees we retry
+    once with everything in the summary, so the review is never lost.
+    """
+    repo = gh.get_repo(repo_full_name)
+    pr = repo.get_pull(pr_number)
+    commit = repo.get_commit(head_sha)  # anchor the comments to the exact commit we analyzed
+    try:
+        pr.create_review(commit=commit, body=body, event="COMMENT", comments=comments)
+    except GithubException as exc:
+        if exc.status != 422 or not comments:
+            raise
+        logger.warning("GitHub rejected the inline comments (422: %s); posting a summary-only review", exc.data)
+        pr.create_review(commit=commit, body=fallback_body, event="COMMENT", comments=[])
+
+
 @contextmanager
 def download_pr_files(
     gh: Github, repo_full_name: str, head_sha: str, files: list[ChangedFile]

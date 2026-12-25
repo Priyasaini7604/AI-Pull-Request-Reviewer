@@ -7,7 +7,9 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from app.analyzers import Finding, changed_lines, walk_patch
-from app.github_client import ChangedFile
+from github import Github
+
+from app.github_client import ChangedFile, post_review
 from app.llm import LLMClient, LLMError, get_llm_client
 
 logger = logging.getLogger(__name__)
@@ -21,6 +23,13 @@ MAX_CODE_CHARS = 200  # per "code" snippet attached to a finding
 MAX_NEW_FINDINGS = 5
 REDACTED_LINE = "<redacted: possible secret>"
 NO_DIFF = "[no diff available: binary or very large file]"
+
+# Posting the review
+SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+SEVERITY_BADGE = {"high": "🔴 High", "medium": "🟠 Medium", "low": "🟡 Low"}
+MAX_INLINE_COMMENTS = 25  # a review with dozens of comments is unreadable; the rest go in the summary
+MAX_TEXT_CHARS = 1_500  # per message/suggestion/reason written by the LLM
+MAX_BODY_CHARS = 60_000  # GitHub rejects review bodies over 65,536 characters
 
 SYSTEM_PROMPT = """\
 You are a senior engineer reviewing a pull request, focused on security and correctness.
@@ -271,6 +280,105 @@ def llm_review(files: list[ChangedFile], findings: list[Finding],
             continue
         return merge(findings, output, files)
     return static_only(findings)
+
+
+# ---------- turning the result into a GitHub review ----------
+
+class InlineComment(BaseModel):
+    path: str
+    line: int
+    side: Literal["RIGHT"] = "RIGHT"  # RIGHT = the new version of the file (LEFT would be the removed lines)
+    body: str
+
+
+class ReviewPayload(BaseModel):
+    body: str  # the summary
+    fallback_body: str  # summary + the inline findings, used if GitHub refuses the inline comments
+    comments: list[InlineComment]
+
+
+def commentable_lines(patch: str) -> set[int]:
+    """New-file lines GitHub lets us comment on (side=RIGHT): every added or context line inside a hunk."""
+    rows = list(walk_patch(patch))
+    if rows and rows[-1][0] == "":  # a patch ending in "\n" would give a phantom last line
+        rows.pop()
+    return {no for _, no in rows if no is not None}
+
+
+def split_findings(findings: list[ReviewFinding], files: list[ChangedFile]
+                   ) -> tuple[list[ReviewFinding], list[ReviewFinding]]:
+    """-> (inline, summary_only). Most severe first; inline ones sit on a line GitHub accepts."""
+    valid = {f.filename: commentable_lines(f.patch) for f in files if f.patch is not None}
+    ordered = sorted(findings, key=lambda f: (SEVERITY_ORDER[f.severity], f.path, f.line))
+    inline = [f for f in ordered if f.line in valid.get(f.path, set())]
+    summary_only = [f for f in ordered if f.line not in valid.get(f.path, set())]
+    summary_only += inline[MAX_INLINE_COMMENTS:]  # too many comments: least severe go to the summary
+    summary_only.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.path, f.line))
+    return inline[:MAX_INLINE_COMMENTS], summary_only
+
+
+def _clean(text: str) -> str:
+    """LLM text is shaped by the PR author: stop it from pinging people (@user) and cap its length."""
+    return text.replace("@", "@\u200b")[:MAX_TEXT_CHARS]
+
+
+def _one_line(text: str, limit: int = 300) -> str:
+    return " ".join(_clean(text).split())[:limit]
+
+
+def format_comment(f: ReviewFinding) -> str:
+    text = f"**{SEVERITY_BADGE[f.severity]}** · {f.category}\n\n{_clean(f.message)}"
+    if f.suggestion:
+        text += f"\n\n**Suggestion:** {_clean(f.suggestion)}"
+    return text
+
+
+def _bullet(f: ReviewFinding) -> str:
+    return f"- {SEVERITY_BADGE[f.severity]} `{f.path}:{f.line}`: {_one_line(f.message)}"
+
+
+def _cap(body: str) -> str:
+    return body if len(body) <= MAX_BODY_CHARS else body[:MAX_BODY_CHARS] + "\n\n_… truncated_"
+
+
+def build_review(result: ReviewResult, files: list[ChangedFile],
+                 failed_tools: list[str] | None = None) -> ReviewPayload:
+    inline, summary_only = split_findings(result.findings, files)
+    counts = {sev: sum(f.severity == sev for f in result.findings) for sev in SEVERITY_ORDER}
+    lines = ["### AI code review", ""]
+    if result.findings:
+        lines.append(f"**{len(result.findings)} finding(s):** "
+                     f"🔴 {counts['high']} high · 🟠 {counts['medium']} medium · 🟡 {counts['low']} low")
+        lines.append(f"{len(inline)} posted as inline comments"
+                     + (f", {len(summary_only)} listed below (not on a line GitHub can comment on, or over the "
+                        f"{MAX_INLINE_COMMENTS}-comment limit)." if summary_only else "."))
+    else:
+        lines.append("✅ No issues found on the changed lines.")
+    if summary_only:
+        lines += ["", "#### Findings listed here instead of inline", *map(_bullet, summary_only)]
+    if result.source == "static_only":
+        lines += ["", "> ⚠️ The AI review was unavailable, so these are static-analysis results only."]
+    if failed_tools:
+        lines += ["", f"> ⚠️ These scanners failed to run, so results may be incomplete: {', '.join(failed_tools)}"]
+    if result.rejected:  # transparency: a human can audit what the AI dismissed
+        lines += ["", f"<details><summary>{len(result.rejected)} static finding(s) dismissed by the AI "
+                      "as false positives</summary>", ""]
+        lines += [f"- `{r.finding.path}:{r.finding.line}` ({r.finding.rule_id}): {_one_line(r.reason)}"
+                  for r in result.rejected[:20]]
+        lines += ["", "</details>"]
+    body = "\n".join(lines)
+    fallback = "\n".join([body, "", "#### Inline findings (GitHub could not attach them to the diff)",
+                          *map(_bullet, inline)]) if inline else body
+    comments = [InlineComment(path=f.path, line=f.line, body=format_comment(f)) for f in inline]
+    return ReviewPayload(body=_cap(body), fallback_body=_cap(fallback), comments=comments)
+
+
+def submit_review(gh: Github, repo_full_name: str, pr_number: int, head_sha: str, result: ReviewResult,
+                  files: list[ChangedFile], failed_tools: list[str] | None = None) -> None:
+    """Build the review from `result` and post it on the PR."""
+    payload = build_review(result, files, failed_tools)
+    post_review(gh, repo_full_name, pr_number, head_sha, payload.body,
+                [c.model_dump() for c in payload.comments], payload.fallback_body)
 
 
 def review_pr(repo_full_name: str, pr_number: int) -> None:
