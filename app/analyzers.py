@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Literal
+from typing import Iterator, Literal
 
 from dotenv import load_dotenv
 from pydantic import BaseModel
@@ -40,6 +40,9 @@ class Finding(BaseModel):
 class AnalysisResult(BaseModel):
     findings: list[Finding]
     failed_tools: list[str]  # so the reviewer never says "all clear" when a scanner crashed
+    # (path, line) of every line a secret scanner flagged, BEFORE the changed-line filter.
+    # Mask these before any code leaves our server (e.g. to an LLM): context lines can hold secrets too.
+    secret_lines: set[tuple[str, int]] = set()
 
 
 class AnalyzerError(RuntimeError):
@@ -175,21 +178,28 @@ def run_gitleaks(root: Path) -> list[Finding]:
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
-def changed_lines(patch: str) -> set[int]:
-    """New-file line numbers of the lines a unified-diff patch ADDS (or modifies)."""
-    lines, new_no = set(), 0
+def walk_patch(patch: str) -> Iterator[tuple[str, int | None]]:
+    """Yield (row, new_file_line_number) for each row of a unified-diff patch.
+
+    The number is set for added ("+") and context (" ") rows. It is None for hunk headers,
+    removed rows and "\\ No newline at end of file" markers: they have no line in the new file.
+    """
+    new_no = 0
     for row in patch.split("\n"):  # not splitlines(): it also splits on \f, \u2028... inside code
         header = _HUNK_HEADER.match(row)
         if header:
             new_no = int(header.group(1))  # "+12,5" -> this hunk starts at line 12 of the new file
-        elif row.startswith("+"):
-            lines.add(new_no)
-            new_no += 1
+            yield row, None
         elif row.startswith(("-", "\\")):
-            continue  # removed line, or "\ No newline at end of file": no line in the new file
+            yield row, None
         else:
-            new_no += 1  # unchanged context line
-    return lines
+            yield row, new_no
+            new_no += 1
+
+
+def changed_lines(patch: str) -> set[int]:
+    """New-file line numbers of the lines a unified-diff patch ADDS (or modifies)."""
+    return {no for row, no in walk_patch(patch) if no is not None and row.startswith("+")}
 
 
 def filter_to_changed_lines(findings: list[Finding], files: list[ChangedFile]) -> list[Finding]:
@@ -234,9 +244,18 @@ def run_analyzers(root: Path) -> tuple[list[Finding], list[str]]:
     return findings, failed
 
 
+def secret_lines(findings: list[Finding]) -> set[tuple[str, int]]:
+    """(path, line) of every line flagged as holding a secret (gitleaks, or Bandit's password checks)."""
+    return {
+        (f.path, n) for f in findings
+        if f.tool == "gitleaks" or (f.tool == "bandit" and f.rule_id in BANDIT_PASSWORD_IDS)
+        for n in range(f.line, f.end_line + 1)
+    }
+
+
 def analyze(root: Path, files: list[ChangedFile]) -> AnalysisResult:
     """Scan the downloaded PR files and return only findings on lines the PR changed."""
     findings, failed = run_analyzers(root)
     kept = filter_to_changed_lines(findings, files)
     kept.sort(key=lambda f: (f.path, f.line, f.tool))
-    return AnalysisResult(findings=kept, failed_tools=failed)
+    return AnalysisResult(findings=kept, failed_tools=failed, secret_lines=secret_lines(findings))

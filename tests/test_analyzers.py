@@ -102,6 +102,32 @@ def test_parse_semgrep_maps_severity_and_skips_paths_outside_root(tmp_path):
         ("a.py", "high", 2, 4), ("b.py", "medium", 2, 4)]
 
 
+def test_walk_patch_numbers_added_and_context_rows_only():
+    patch = "@@ -1,3 +5,3 @@\n keep\n-gone\n+new\n\\ No newline at end of file\n tail"
+    assert list(an.walk_patch(patch)) == [
+        ("@@ -1,3 +5,3 @@", None), (" keep", 5), ("-gone", None), ("+new", 6),
+        ("\\ No newline at end of file", None), (" tail", 7)]
+
+
+def test_secret_lines_cover_gitleaks_and_bandit_passwords_only():
+    leak = finding(path="a.py", line=3, end_line=4, tool="gitleaks", rule_id="github-pat")
+    password = finding(path="b.py", line=7, tool="bandit", rule_id="B105")
+    shell = finding(path="b.py", line=9, tool="bandit", rule_id="B602")
+    sql = finding(path="c.py", line=1, tool="semgrep", rule_id="rules.sql")
+    assert an.secret_lines([leak, password, shell, sql]) == {("a.py", 3), ("a.py", 4), ("b.py", 7)}
+
+
+def test_analyze_reports_secret_lines_even_when_the_finding_is_filtered_out(monkeypatch, tmp_path):
+    leak_on_context_line = finding(path="a.py", line=1, tool="gitleaks", rule_id="github-pat")
+    monkeypatch.setattr(an, "run_semgrep", lambda root: [])
+    monkeypatch.setattr(an, "run_bandit", lambda root: [])
+    monkeypatch.setattr(an, "run_gitleaks", lambda root: [leak_on_context_line])
+    files = [ChangedFile(filename="a.py", status="modified", patch="@@ -1,2 +1,3 @@\n a\n+b\n c")]  # line 1 unchanged
+    result = an.analyze(tmp_path, files)
+    assert result.findings == []  # not the PR's change, so no finding...
+    assert result.secret_lines == {("a.py", 1)}  # ...but the line must still be masked before it goes to an LLM
+
+
 # ---------- helpers ----------
 
 def test_remove_tool_configs_deletes_only_scanner_configs(tmp_path):

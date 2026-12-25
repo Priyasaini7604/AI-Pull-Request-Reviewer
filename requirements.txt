@@ -11,6 +11,8 @@ pydantic==2.10.6
 PyJWT==2.15.1
 cryptography==47.0.0
 
-# Step 1: tests (httpx is required by FastAPI's TestClient)
-pytest==8.3.4
+# Step 4: LLM calls (app/llm.py). Also needed by FastAPI's TestClient in the tests.
 httpx==0.28.1
+
+# Tests
+pytest==8.3.4
