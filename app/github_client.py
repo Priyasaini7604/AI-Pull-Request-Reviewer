@@ -1,1 +1,89 @@
-"""GitHub access via PyGithub: fetch PR diffs/files and post review comments."""
+"""GitHub access via PyGithub: authenticate as a GitHub App, fetch PR files, download them."""
+import logging
+import os
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+from github import Auth, Github, GithubException, GithubIntegration
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+
+# The Contents API only returns file bodies up to 1 MB; also keeps analyzers fast
+MAX_FILE_BYTES = 1_000_000
+
+
+class ChangedFile(BaseModel):
+    filename: str
+    status: str  # added | modified | removed | renamed | ...
+    patch: str | None = None  # None for binary files or very large diffs
+
+
+def _app_auth() -> Auth.AppAuth:
+    """App-level auth (App ID + private key). PyGithub turns this into a short-lived JWT."""
+    app_id = os.getenv("GITHUB_APP_ID")
+    key_path = os.getenv("GITHUB_PRIVATE_KEY_PATH")
+    if not app_id or not key_path:
+        raise RuntimeError("Set GITHUB_APP_ID and GITHUB_PRIVATE_KEY_PATH in .env")
+    try:
+        private_key = Path(key_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"Cannot read private key file at {key_path}") from exc
+    return Auth.AppAuth(app_id, private_key)
+
+
+def get_installation_client(installation_id: int) -> Github:
+    """Return a Github client that acts as our App on ONE installation (repo/org)."""
+    integration = GithubIntegration(auth=_app_auth(), per_page=100)
+    # No network call here: the installation token is fetched lazily on the first API
+    # request and refreshed automatically when it expires (~1 hour).
+    return integration.get_github_for_installation(installation_id)
+
+
+def get_changed_files(gh: Github, repo_full_name: str, pr_number: int) -> list[ChangedFile]:
+    """List the files a PR changes, with their diff (patch)."""
+    pr = gh.get_repo(repo_full_name).get_pull(pr_number)
+    # get_files() is paginated; iterating fetches every page (GitHub caps it at 3000 files)
+    return [ChangedFile(filename=f.filename, status=f.status, patch=f.patch) for f in pr.get_files()]
+
+
+def get_pr_head_sha(gh: Github, repo_full_name: str, pr_number: int) -> str:
+    """Commit SHA of the PR's latest commit (the version we want to analyze)."""
+    return gh.get_repo(repo_full_name).get_pull(pr_number).head.sha
+
+
+@contextmanager
+def download_pr_files(
+    gh: Github, repo_full_name: str, head_sha: str, files: list[ChangedFile]
+) -> Iterator[Path]:
+    """Download changed files at head_sha into a temp dir; the dir is deleted on exit.
+
+    Usage:  with download_pr_files(gh, repo, sha, files) as root:  run analyzers on root
+    """
+    repo = gh.get_repo(repo_full_name)
+    with tempfile.TemporaryDirectory(prefix="pr-review-") as tmp:
+        root = Path(tmp).resolve()
+        for f in files:
+            if f.status == "removed":  # nothing to download, file is gone at head_sha
+                continue
+            # Path-traversal guard: a filename must never land outside our temp dir
+            target = (root / f.filename).resolve()
+            if not target.is_relative_to(root):
+                logger.warning("Skipping suspicious path: %s", f.filename)
+                continue
+            try:
+                content = repo.get_contents(f.filename, ref=head_sha)
+            except GithubException as exc:  # e.g. 404: file vanished after a new push
+                logger.warning("Could not fetch %s: %s", f.filename, exc)
+                continue
+            # A list means a directory; type != "file" means e.g. a submodule
+            if isinstance(content, list) or content.type != "file":
+                continue
+            if content.size > MAX_FILE_BYTES:
+                logger.warning("Skipping large file %s (%s bytes)", f.filename, content.size)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content.decoded_content)
+        yield root

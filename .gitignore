@@ -1,5 +1,7 @@
 # Secrets: real values live here, never commit (.env.example IS committed)
 .env
+# GitHub App private keys
+*.pem
 
 # Python
 __pycache__/

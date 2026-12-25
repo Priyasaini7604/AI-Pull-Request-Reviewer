@@ -5,6 +5,12 @@ fastapi==0.115.8
 uvicorn==0.34.0
 python-dotenv==1.0.1
 
+# Step 2: GitHub App auth (PyGithub pulls in PyJWT + cryptography for the JWT signing)
+PyGithub==2.11.0
+pydantic==2.10.6
+PyJWT==2.15.1
+cryptography==47.0.0
+
 # Step 1: tests (httpx is required by FastAPI's TestClient)
 pytest==8.3.4
 httpx==0.28.1
