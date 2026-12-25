@@ -1,0 +1,34 @@
+# Our own small Semgrep ruleset: works offline and behaves the same on every machine.
+# To use the big public rules instead, set SEMGREP_CONFIG=p/security-audit in .env.
+rules:
+  - id: python-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: eval()/exec() runs arbitrary code; never use it on untrusted input.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: python-sql-string-building
+    languages: [python]
+    severity: ERROR
+    message: SQL built with string formatting is injectable; use parameterized queries.
+    pattern-either:
+      - pattern: $CUR.execute(f"...")
+      - pattern: $CUR.execute("..." % ...)
+      - pattern: $CUR.execute("...".format(...))
+      - pattern: $CUR.execute("..." + ...)
+
+  - id: python-yaml-unsafe-load
+    languages: [python]
+    severity: WARNING
+    message: yaml.load() without a safe Loader can execute code; use yaml.safe_load().
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader)
+
+  - id: js-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval() runs arbitrary code; avoid it.
+    pattern: eval(...)

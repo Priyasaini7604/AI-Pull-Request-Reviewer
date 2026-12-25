@@ -1,0 +1,13 @@
+# External scanner CLIs. Kept SEPARATE from requirements.txt on purpose:
+# semgrep pins newer starlette/pydantic that would break FastAPI if installed in the same environment.
+# Install into their own venv:
+#   python -m venv .tools
+#   .tools\Scripts\python -m pip install -r requirements-tools.txt      (Windows)
+#   .tools/bin/python -m pip install -r requirements-tools.txt          (Linux/macOS)
+# Then point the app at them in .env (BANDIT_BIN, SEMGREP_BIN), see .env.example.
+bandit==1.9.4
+semgrep==1.190.0
+
+# gitleaks is a single Go binary, not a pip package:
+#   Windows: winget install Gitleaks.Gitleaks      macOS: brew install gitleaks
+#   Tested with 8.30.1. Releases: https://github.com/gitleaks/gitleaks/releases

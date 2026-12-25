@@ -8,6 +8,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.tools/
 
 # Test / tool caches
 .pytest_cache/
