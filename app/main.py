@@ -7,11 +7,15 @@ import os
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 
+from app.health import check_health
+from app.logging_config import bind_log_context, setup_logging
 from app.reviewer import review_pr
 
 load_dotenv()  # reads .env into os.environ (no-op if the file is missing)
-logging.basicConfig(level=logging.INFO)
+setup_logging()  # JSON lines on stderr (LOG_LEVEL / LOG_FORMAT in .env)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="AI PR Reviewer")
 
@@ -30,36 +34,53 @@ def verify_signature(body: bytes, signature_header: str | None, secret: str) -> 
     return hmac.compare_digest(expected.encode(), signature_header.encode())
 
 
+@app.get("/health")
+def health():
+    """Liveness + config check for monitors and load balancers. No signature needed, reveals no secrets."""
+    status, body = check_health()
+    return JSONResponse(body, status_code=status)
+
+
 @app.post("/webhook")
 async def webhook(
     request: Request,
     background_tasks: BackgroundTasks,
     x_github_event: str | None = Header(default=None),
     x_hub_signature_256: str | None = Header(default=None),
+    x_github_delivery: str | None = Header(default=None),
 ):
+    # The delivery id is on every log line of this request, including the background review afterwards
+    bind_log_context(delivery=x_github_delivery)
     secret = os.getenv("GITHUB_WEBHOOK_SECRET")
     if not secret:
         # Fail closed: never accept webhooks if we can't verify them
+        logger.error("webhook secret is not configured, rejecting delivery", extra={"event_type": x_github_event})
         raise HTTPException(status_code=500, detail="Webhook secret not configured")
 
     # Must be the RAW bytes: the signature is over exact bytes, not re-serialized JSON
     body = await request.body()
     if not verify_signature(body, x_hub_signature_256, secret):
+        logger.warning("webhook rejected: invalid signature", extra={"event_type": x_github_event})
         raise HTTPException(status_code=401, detail="Invalid signature")
 
     # Ignored events still get 200, otherwise GitHub marks the delivery as failed
     if x_github_event != "pull_request":
+        logger.info("webhook ignored", extra={"event_type": x_github_event})
         return {"status": "ignored", "reason": f"event '{x_github_event}' not handled"}
 
     try:
         payload = json.loads(body)
         action = payload["action"]
         if action not in HANDLED_ACTIONS:
+            logger.info("webhook ignored", extra={"event_type": x_github_event, "action": action})
             return {"status": "ignored", "reason": f"action '{action}' not handled"}
         repo_full_name = payload["repository"]["full_name"]
         pr_number = payload["pull_request"]["number"]
     except (ValueError, KeyError, TypeError):
+        logger.warning("webhook rejected: malformed payload")
         raise HTTPException(status_code=400, detail="Malformed payload")
+
+    logger.info("webhook accepted", extra={"repo": repo_full_name, "pr": pr_number, "action": action})
 
     # Runs AFTER the response is sent, so GitHub gets its 200 well within its 10s timeout
     background_tasks.add_task(review_pr, repo_full_name, pr_number)

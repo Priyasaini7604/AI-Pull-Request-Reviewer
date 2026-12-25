@@ -12,7 +12,9 @@ from github import Github
 
 from app.db import ReviewStore, StoredFinding, finding_hash
 from app.github_client import ChangedFile, post_review
+from app.large_pr import MAX_CHUNKS, Skipped, assign_findings, chunk_files
 from app.llm import LLMClient, LLMError, get_llm_client
+from app.logging_config import log_context
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +130,7 @@ class ReviewResult(BaseModel):
     source: Literal["llm", "static_only"]
     model: str | None = None  # which LLM answered (None when only static results exist)
     latency_ms: int = 0  # how long llm_review took, retries included
+    ai_skipped_files: list[str] = []  # files the AI did not look at (LLM failed or the PR was too big): static only
 
 
 class InvalidLLMOutput(ValueError):
@@ -264,7 +267,8 @@ def llm_review(files: list[ChangedFile], findings: list[Finding],
                client: LLMClient | None = None) -> ReviewResult:
     """Ask the LLM to judge the findings. Any failure falls back to the static findings.
 
-    The result also records which model answered and how long the whole call took (for the database).
+    A big diff is cut into chunks (one LLM call each). The result also records which model answered
+    and how long the whole thing took (for the database).
     """
     start = time.perf_counter()
     try:
@@ -273,11 +277,42 @@ def llm_review(files: list[ChangedFile], findings: list[Finding],
         logger.warning("%s: using static findings only", exc)
         result = static_only(findings)
     else:
-        result = _ask_llm(client, files, findings, secret_lines or set())
+        result = _review_in_chunks(client, files, findings, secret_lines or set())
         if result.source == "llm":
             result.model = getattr(client, "model", type(client).__name__)
     result.latency_ms = round((time.perf_counter() - start) * 1000)
     return result
+
+
+MAX_FAILED_CHUNKS = 2  # after this many failures in a row the LLM is down or rate limited: stop asking
+
+
+def _review_in_chunks(client: LLMClient, files: list[ChangedFile], findings: list[Finding],
+                      secret_lines: set[tuple[str, int]]) -> ReviewResult:
+    chunks, dropped = chunk_files(files, {f.path for f in findings}, MAX_DIFF_CHARS, MAX_FILE_CHARS, MAX_CHUNKS)
+    if not chunks:
+        return static_only(findings)
+    per_chunk, leftover = assign_findings(chunks, findings)
+    parts: list[ReviewResult] = []
+    ai_skipped, static_left, failures = set(dropped), list(leftover), 0
+    logger.info("LLM review: %d chunk(s)", len(chunks), extra={"chunks": len(chunks), "dropped_files": len(dropped)})
+    for chunk, chunk_findings in zip(chunks, per_chunk):
+        names = {p.filename for p in chunk}
+        if failures >= MAX_FAILED_CHUNKS:  # circuit breaker: do not hammer a dead or rate-limited API
+            ai_skipped |= names
+            static_left += chunk_findings
+            continue
+        part = _ask_llm(client, chunk, chunk_findings, secret_lines)
+        failures = 0 if part.source == "llm" else failures + 1
+        if part.source != "llm":
+            ai_skipped |= names
+        parts.append(part)
+    if not any(p.source == "llm" for p in parts):
+        return static_only(findings)  # nothing from the AI at all: the summary says "static results only"
+    # Static findings the AI never saw (dropped chunks, lines outside the diff) are kept, not lost
+    return ReviewResult(
+        findings=[f for p in parts for f in p.findings] + [_from_static(f) for f in static_left],
+        rejected=[r for p in parts for r in p.rejected], source="llm", ai_skipped_files=sorted(ai_skipped))
 
 
 def _ask_llm(client: LLMClient, files: list[ChangedFile], findings: list[Finding],
@@ -359,8 +394,20 @@ def _cap(body: str) -> str:
     return body if len(body) <= MAX_BODY_CHARS else body[:MAX_BODY_CHARS] + "\n\n_… truncated_"
 
 
-def build_review(result: ReviewResult, files: list[ChangedFile],
-                 failed_tools: list[str] | None = None, repeated: int = 0) -> ReviewPayload:
+def _skipped_block(skipped: list[Skipped]) -> list[str]:
+    """Say what we did NOT look at, grouped by reason: a silent skip would look like 'all clear'."""
+    by_reason: dict[str, list[str]] = {}
+    for name, reason in skipped:
+        by_reason.setdefault(reason, []).append(name)
+    lines = ["", f"<details><summary>{len(skipped)} file(s) not reviewed</summary>", ""]
+    for reason, names in by_reason.items():
+        shown = ", ".join(f"`{n}`" for n in names[:10])
+        lines.append(f"- **{reason}** ({len(names)}): {shown}" + (" …" if len(names) > 10 else ""))
+    return lines + ["", "</details>"]
+
+
+def build_review(result: ReviewResult, files: list[ChangedFile], failed_tools: list[str] | None = None,
+                 repeated: int = 0, skipped: list[Skipped] | None = None) -> ReviewPayload:
     inline, summary_only = split_findings(result.findings, files)
     counts = {sev: sum(f.severity == sev for f in result.findings) for sev in SEVERITY_ORDER}
     lines = ["### AI code review", ""]
@@ -379,6 +426,10 @@ def build_review(result: ReviewResult, files: list[ChangedFile],
         lines += ["", "#### Findings listed here instead of inline", *map(_bullet, summary_only)]
     if result.source == "static_only":
         lines += ["", "> ⚠️ The AI review was unavailable, so these are static-analysis results only."]
+    if result.ai_skipped_files:
+        shown = ", ".join(f"`{n}`" for n in result.ai_skipped_files[:10])
+        lines += ["", f"> ⚠️ The AI did not review {len(result.ai_skipped_files)} file(s) (PR too large or the AI "
+                      f"was unavailable); static-analysis results only for: {shown}"]
     if failed_tools:
         lines += ["", f"> ⚠️ These scanners failed to run, so results may be incomplete: {', '.join(failed_tools)}"]
     if result.rejected:  # transparency: a human can audit what the AI dismissed
@@ -387,6 +438,8 @@ def build_review(result: ReviewResult, files: list[ChangedFile],
         lines += [f"- `{r.finding.path}:{r.finding.line}` ({r.finding.rule_id}): {_one_line(r.reason)}"
                   for r in result.rejected[:20]]
         lines += ["", "</details>"]
+    if skipped:
+        lines += _skipped_block(skipped)
     body = "\n".join(lines)
     fallback = "\n".join([body, "", "#### Inline findings (GitHub could not attach them to the diff)",
                           *map(_bullet, inline)]) if inline else body
@@ -410,14 +463,14 @@ def _stored(f: ReviewFinding, files: list[ChangedFile]) -> StoredFinding:
 
 def submit_review(gh: Github, repo_full_name: str, pr_number: int, head_sha: str, result: ReviewResult,
                   files: list[ChangedFile], failed_tools: list[str] | None = None,
-                  store: ReviewStore | None = None) -> bool:
+                  store: ReviewStore | None = None, skipped: list[Skipped] | None = None) -> bool:
     """Build the review from `result` and post it on the PR. Returns False if nothing was posted.
 
     With a `store`, findings already reported on this PR (an earlier commit) are left out, and the
     new ones are saved only AFTER GitHub accepted the review (a failed post must not hide a finding).
     """
     if store is None:
-        _post(gh, repo_full_name, pr_number, head_sha, result, files, failed_tools, 0)
+        _post(gh, repo_full_name, pr_number, head_sha, result, files, failed_tools, 0, skipped)
         return True
     with store.pr_lock(repo_full_name, pr_number):  # filter -> post -> save must not interleave
         seen = store.posted_hashes(repo_full_name, pr_number)
@@ -433,19 +486,21 @@ def submit_review(gh: Github, repo_full_name: str, pr_number: int, head_sha: str
                         repo_full_name, pr_number, repeated)
             return False
         fresh = result.model_copy(update={"findings": [f for f, _ in new]})
-        _post(gh, repo_full_name, pr_number, head_sha, fresh, files, failed_tools, repeated)
+        _post(gh, repo_full_name, pr_number, head_sha, fresh, files, failed_tools, repeated, skipped)
         store.record_review(repo_full_name, pr_number, head_sha, result.model or "static-analysis",
                             result.source, result.latency_ms, [s for _, s in new])
         return True
 
 
 def _post(gh: Github, repo_full_name: str, pr_number: int, head_sha: str, result: ReviewResult,
-          files: list[ChangedFile], failed_tools: list[str] | None, repeated: int) -> None:
-    payload = build_review(result, files, failed_tools, repeated)
+          files: list[ChangedFile], failed_tools: list[str] | None, repeated: int,
+          skipped: list[Skipped] | None) -> None:
+    payload = build_review(result, files, failed_tools, repeated, skipped)
     post_review(gh, repo_full_name, pr_number, head_sha, payload.body,
                 [c.model_dump() for c in payload.comments], payload.fallback_body)
 
 
 def review_pr(repo_full_name: str, pr_number: int) -> None:
     """Review one pull request. STUB: the full pipeline is wired up in a later step."""
-    logger.info("Review requested for %s#%s (stub, nothing done yet)", repo_full_name, pr_number)
+    with log_context(repo=repo_full_name, pr=pr_number):  # every log line below carries repo and PR
+        logger.info("review requested (stub, nothing done yet)")

@@ -6,13 +6,27 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from github import Auth, Github, GithubException, GithubIntegration
+from github import Auth, Github, GithubException, GithubIntegration, GithubRetry
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
 # The Contents API only returns file bodies up to 1 MB; also keeps analyzers fast
 MAX_FILE_BYTES = 1_000_000
+
+GITHUB_TIMEOUT = 30  # seconds per HTTP request: a hung connection must not block a worker forever
+
+
+def _retry_policy() -> GithubRetry:
+    """Retry rules for GitHub calls: few tries, and never sleep for long.
+
+    - Only idempotent methods are retried. A retried POST could post the same review twice
+      (GitHub may have processed the first one even if the answer got lost).
+    - max_rate_limit_wait: PyGithub would otherwise sleep until the rate limit resets (up to an hour)
+      inside a background task. Past this cap it raises, we log it, and the next push/redelivery retries.
+    """
+    return GithubRetry(total=4, backoff_factor=1, secondary_rate_wait=30, max_rate_limit_wait=60,
+                       allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}))
 
 
 class ChangedFile(BaseModel):
@@ -36,7 +50,7 @@ def _app_auth() -> Auth.AppAuth:
 
 def get_installation_client(installation_id: int) -> Github:
     """Return a Github client that acts as our App on ONE installation (repo/org)."""
-    integration = GithubIntegration(auth=_app_auth(), per_page=100)
+    integration = GithubIntegration(auth=_app_auth(), per_page=100, timeout=GITHUB_TIMEOUT, retry=_retry_policy())
     # No network call here: the installation token is fetched lazily on the first API
     # request and refreshed automatically when it expires (~1 hour).
     return integration.get_github_for_installation(installation_id)

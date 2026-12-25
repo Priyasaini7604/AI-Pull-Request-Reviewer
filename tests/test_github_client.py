@@ -164,3 +164,27 @@ def test_download_continues_when_one_file_fails():
     with gc.download_pr_files(gh, "octo/repo", "sha", files) as root:
         assert (root / "ok.py").read_bytes() == b"ok"
         assert not (root / "missing.py").exists()
+
+
+# ---------- timeout and retry policy ----------
+
+def test_retry_policy_is_bounded_and_never_retries_posts():
+    retry = gc._retry_policy()
+    assert retry.total <= 5
+    assert retry.max_rate_limit_wait is not None and retry.max_rate_limit_wait <= 120  # never sleep an hour
+    assert "GET" in retry.allowed_methods and "POST" not in retry.allowed_methods  # a retried POST could double-post a review
+
+
+def test_installation_client_is_built_with_timeout_and_retry(app_env, monkeypatch):
+    seen = {}
+
+    class FakeIntegration:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def get_github_for_installation(self, installation_id):
+            return "client"
+
+    monkeypatch.setattr(gc, "GithubIntegration", FakeIntegration)
+    assert gc.get_installation_client(42) == "client"
+    assert seen["timeout"] == gc.GITHUB_TIMEOUT and seen["retry"].max_rate_limit_wait is not None

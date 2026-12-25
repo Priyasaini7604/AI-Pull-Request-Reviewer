@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS findings (
 """
 
 
+def default_db_path() -> str:
+    # DB_PATH env var lets you move the file; the default *.db name is git-ignored.
+    return os.getenv("DB_PATH") or str(PROJECT_ROOT / "reviews.db")
+
+
 class StoredFinding(NamedTuple):
     hash: str
     path: str
@@ -60,8 +65,7 @@ def _now() -> str:
 
 class ReviewStore:
     def __init__(self, path: str | Path | None = None):
-        # DB_PATH env var lets you move the file; the default *.db name is git-ignored.
-        self.path = str(path or os.getenv("DB_PATH") or PROJECT_ROOT / "reviews.db")
+        self.path = str(path or default_db_path())
         self._locks: dict[tuple[str, int], threading.Lock] = {}
         self._locks_guard = threading.Lock()
         with self._connect() as conn:
