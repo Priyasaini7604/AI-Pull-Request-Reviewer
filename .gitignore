@@ -19,3 +19,6 @@ venv/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Benchmark console logs (they print LLM messages; only results.json / RESULTS.md are kept)
+benchmark/.last_run.log

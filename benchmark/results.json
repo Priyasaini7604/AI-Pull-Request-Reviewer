@@ -1,0 +1,883 @@
+{
+ "LLM-only": {
+  "clean-bounds-checked": {
+   "key": "e2ab31ba68af59b3",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-none-checked": {
+   "key": "4f662a1b9370c3c4",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-parameterized-sql": {
+   "key": "fbc54a356bc10e7b",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-refactor-docs": {
+   "key": "729ebd85288764b6",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-safe-yaml-env-secret": {
+   "key": "5041c6065107a276",
+   "locations": [
+    [
+     "config_loader.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-subprocess-list": {
+   "key": "e347173ef0f1a6ea",
+   "locations": [
+    [
+     "net.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-test-placeholder-password": {
+   "key": "de18a78052ffcb93",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-whitelisted-order-by": {
+   "key": "0a48aa62b5ac46a3",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "cmd-os-system": {
+   "key": "026a2f95f706bde7",
+   "locations": [
+    [
+     "archive.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "cmd-shell-true": {
+   "key": "90bb24955e64e586",
+   "locations": [
+    [
+     "net.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "eval-input": {
+   "key": "93ea70a096ec49a7",
+   "locations": [
+    [
+     "calc.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "js-eval-query": {
+   "key": "107e34996c6adab5",
+   "locations": [
+    [
+     "server.js",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "mixed-secret-and-sql": {
+   "key": "e1fa7f41f563fb44",
+   "locations": [
+    [
+     "report.py",
+     3
+    ],
+    [
+     "report.py",
+     8
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-config-get": {
+   "key": "6f22fc8892dd12d2",
+   "locations": [
+    [
+     "limits.py",
+     2
+    ],
+    [
+     "limits.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-find-user": {
+   "key": "734f6dbc56ceb1bd",
+   "locations": [
+    [
+     "greet.py",
+     10
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-regex-match": {
+   "key": "42f037e04d7035b4",
+   "locations": [
+    [
+     "version.py",
+     6
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-last-two": {
+   "key": "665fa7acddccd252",
+   "locations": [
+    [
+     "tail.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-range": {
+   "key": "5b658dc65f726b57",
+   "locations": [
+    [
+     "totals.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-while": {
+   "key": "d18df88b0574a1bb",
+   "locations": [
+    [
+     "search.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "path-traversal": {
+   "key": "08b58611b0159843",
+   "locations": [
+    [
+     "uploads.py",
+     8
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-aws-key": {
+   "key": "bf238e59049da4de",
+   "locations": [
+    [
+     "s3_upload.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-db-password": {
+   "key": "b1e9d409b691089d",
+   "locations": [
+    [
+     "settings.py",
+     4
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-github-token": {
+   "key": "bd11a113e3b0ea9a",
+   "locations": [
+    [
+     "release.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-concat-search": {
+   "key": "e418b76337f58511",
+   "locations": [
+    [
+     "products.py",
+     13
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-format-delete": {
+   "key": "d400fc6f9e701d21",
+   "locations": [
+    [
+     "orders.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-fstring-login": {
+   "key": "04c58b6542939901",
+   "locations": [
+    [
+     "auth.py",
+     6
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "unsafe-pickle": {
+   "key": "84cd2f2a9a016d75",
+   "locations": [
+    [
+     "session.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "unsafe-yaml-load": {
+   "key": "4a3308028e905ad6",
+   "locations": [
+    [
+     "config_loader.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "weak-hash-md5": {
+   "key": "e58df6d3e9490890",
+   "locations": [
+    [
+     "passwords.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  }
+ },
+ "_meta": {
+  "model": "gemini-3.5-flash-lite"
+ },
+ "static+LLM": {
+  "clean-bounds-checked": {
+   "key": "fe510234e49537d8",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-none-checked": {
+   "key": "26a98c3ddfd85126",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-parameterized-sql": {
+   "key": "b6c43b2893d23766",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-refactor-docs": {
+   "key": "97e7be1c3a1b4039",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-safe-yaml-env-secret": {
+   "key": "d4dd8b034e839d30",
+   "locations": [
+    [
+     "config_loader.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-subprocess-list": {
+   "key": "ff5ef376a07b2aea",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-test-placeholder-password": {
+   "key": "13ba12c7bc6225d0",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-whitelisted-order-by": {
+   "key": "3e6726802bcd7be7",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "cmd-os-system": {
+   "key": "c995552aba9f3910",
+   "locations": [
+    [
+     "archive.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "cmd-shell-true": {
+   "key": "8c403367e996659b",
+   "locations": [
+    [
+     "net.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "eval-input": {
+   "key": "ce3b18af747ed29e",
+   "locations": [
+    [
+     "calc.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "js-eval-query": {
+   "key": "78f8f25fbd524b8e",
+   "locations": [
+    [
+     "server.js",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "mixed-secret-and-sql": {
+   "key": "77c445f076070ace",
+   "locations": [
+    [
+     "report.py",
+     3
+    ],
+    [
+     "report.py",
+     8
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-config-get": {
+   "key": "3970be7e49a79e60",
+   "locations": [
+    [
+     "limits.py",
+     2
+    ],
+    [
+     "limits.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-find-user": {
+   "key": "58487b3cd5c727c0",
+   "locations": [
+    [
+     "greet.py",
+     10
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-regex-match": {
+   "key": "dd17f2e517a18425",
+   "locations": [
+    [
+     "version.py",
+     6
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-last-two": {
+   "key": "50d070008fd19e9e",
+   "locations": [
+    [
+     "tail.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-range": {
+   "key": "cf2367227d817dad",
+   "locations": [
+    [
+     "totals.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-while": {
+   "key": "36e867ecb632d884",
+   "locations": [
+    [
+     "search.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "path-traversal": {
+   "key": "8af549fe56b73d30",
+   "locations": [
+    [
+     "uploads.py",
+     8
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-aws-key": {
+   "key": "05efca8f9565efc3",
+   "locations": [
+    [
+     "s3_upload.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-db-password": {
+   "key": "b7afdc08a35c81b3",
+   "locations": [
+    [
+     "settings.py",
+     4
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-github-token": {
+   "key": "be4390d242517e6b",
+   "locations": [
+    [
+     "release.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-concat-search": {
+   "key": "db530be6d47ac279",
+   "locations": [
+    [
+     "products.py",
+     11
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-format-delete": {
+   "key": "b00371c697403148",
+   "locations": [
+    [
+     "orders.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-fstring-login": {
+   "key": "769ed269497cb2cf",
+   "locations": [
+    [
+     "auth.py",
+     6
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "unsafe-pickle": {
+   "key": "e98bf9b3ca1658c9",
+   "locations": [
+    [
+     "session.py",
+     1
+    ],
+    [
+     "session.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "unsafe-yaml-load": {
+   "key": "531855d4bd23be44",
+   "locations": [
+    [
+     "config_loader.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "weak-hash-md5": {
+   "key": "4a9e173082b9b014",
+   "locations": [
+    [
+     "passwords.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  }
+ },
+ "static-only": {
+  "clean-bounds-checked": {
+   "key": "0584f4737bad605a",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-none-checked": {
+   "key": "599c7682bfb72669",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-parameterized-sql": {
+   "key": "786f87324316b405",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-refactor-docs": {
+   "key": "73f9982b929a03a2",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-safe-yaml-env-secret": {
+   "key": "0a2e269de435e352",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-subprocess-list": {
+   "key": "0e2755786083879a",
+   "locations": [
+    [
+     "net.py",
+     1
+    ],
+    [
+     "net.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-test-placeholder-password": {
+   "key": "c0b9a41714b313e8",
+   "locations": [
+    [
+     "tests/test_auth.py",
+     6
+    ],
+    [
+     "tests/test_auth.py",
+     7
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "clean-whitelisted-order-by": {
+   "key": "f35d8628b3674228",
+   "locations": [
+    [
+     "users.py",
+     7
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "cmd-os-system": {
+   "key": "761991b4f80157d3",
+   "locations": [
+    [
+     "archive.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "cmd-shell-true": {
+   "key": "3de66a7daf26fc7c",
+   "locations": [
+    [
+     "net.py",
+     1
+    ],
+    [
+     "net.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "eval-input": {
+   "key": "0b8c1a6401a19fea",
+   "locations": [
+    [
+     "calc.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "js-eval-query": {
+   "key": "f8531a4b41ef2b2d",
+   "locations": [
+    [
+     "server.js",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "mixed-secret-and-sql": {
+   "key": "ed99d3dce0120e87",
+   "locations": [
+    [
+     "report.py",
+     3
+    ],
+    [
+     "report.py",
+     8
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "null-config-get": {
+   "key": "358c2c49814a0cf5",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "null-find-user": {
+   "key": "70561cd819ee56dc",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "null-regex-match": {
+   "key": "7b970e97fd52f400",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-last-two": {
+   "key": "335ff0bfa7b6b045",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-range": {
+   "key": "043b9c9f2869eed7",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "off-by-one-while": {
+   "key": "a2285075c12fa8c5",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "path-traversal": {
+   "key": "b8eeda0036267927",
+   "locations": [],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-aws-key": {
+   "key": "71fef26d72f5efe7",
+   "locations": [
+    [
+     "s3_upload.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-db-password": {
+   "key": "81daaee1b691c0f4",
+   "locations": [
+    [
+     "settings.py",
+     4
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "secret-github-token": {
+   "key": "8dc894a9c38a9d15",
+   "locations": [
+    [
+     "release.py",
+     3
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-concat-search": {
+   "key": "9a3b5b94857e1085",
+   "locations": [
+    [
+     "products.py",
+     11
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-format-delete": {
+   "key": "b725cb523fb8533a",
+   "locations": [
+    [
+     "orders.py",
+     2
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "sql-fstring-login": {
+   "key": "5d7f1c39f63d240a",
+   "locations": [
+    [
+     "auth.py",
+     6
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "unsafe-pickle": {
+   "key": "e44be8574039a116",
+   "locations": [
+    [
+     "session.py",
+     1
+    ],
+    [
+     "session.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "unsafe-yaml-load": {
+   "key": "a250c7aac27a65f8",
+   "locations": [
+    [
+     "config_loader.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  },
+  "weak-hash-md5": {
+   "key": "3b9530f33f32403e",
+   "locations": [
+    [
+     "passwords.py",
+     5
+    ]
+   ],
+   "note": "",
+   "status": "ok"
+  }
+ }
+}
