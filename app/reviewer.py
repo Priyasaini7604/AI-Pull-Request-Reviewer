@@ -2,6 +2,7 @@
 import json
 import logging
 import re
+import time
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from app.analyzers import Finding, changed_lines, walk_patch
 from github import Github
 
+from app.db import ReviewStore, StoredFinding, finding_hash
 from app.github_client import ChangedFile, post_review
 from app.llm import LLMClient, LLMError, get_llm_client
 
@@ -124,6 +126,8 @@ class ReviewResult(BaseModel):
     findings: list[ReviewFinding]
     rejected: list[Rejection]  # kept so a human (or the benchmark) can audit what the LLM dismissed
     source: Literal["llm", "static_only"]
+    model: str | None = None  # which LLM answered (None when only static results exist)
+    latency_ms: int = 0  # how long llm_review took, retries included
 
 
 class InvalidLLMOutput(ValueError):
@@ -258,13 +262,27 @@ def static_only(findings: list[Finding]) -> ReviewResult:
 def llm_review(files: list[ChangedFile], findings: list[Finding],
                secret_lines: set[tuple[str, int]] | None = None,
                client: LLMClient | None = None) -> ReviewResult:
-    """Ask the LLM to judge the findings. Any failure falls back to the static findings."""
+    """Ask the LLM to judge the findings. Any failure falls back to the static findings.
+
+    The result also records which model answered and how long the whole call took (for the database).
+    """
+    start = time.perf_counter()
     try:
         client = client or get_llm_client()
     except LLMError as exc:
         logger.warning("%s: using static findings only", exc)
-        return static_only(findings)
-    user = build_user_prompt(files, findings, secret_lines or set())
+        result = static_only(findings)
+    else:
+        result = _ask_llm(client, files, findings, secret_lines or set())
+        if result.source == "llm":
+            result.model = getattr(client, "model", type(client).__name__)
+    result.latency_ms = round((time.perf_counter() - start) * 1000)
+    return result
+
+
+def _ask_llm(client: LLMClient, files: list[ChangedFile], findings: list[Finding],
+             secret_lines: set[tuple[str, int]]) -> ReviewResult:
+    user = build_user_prompt(files, findings, secret_lines)
     prompt = user
     for attempt in (1, 2):  # one retry, only for bad output
         try:
@@ -342,18 +360,21 @@ def _cap(body: str) -> str:
 
 
 def build_review(result: ReviewResult, files: list[ChangedFile],
-                 failed_tools: list[str] | None = None) -> ReviewPayload:
+                 failed_tools: list[str] | None = None, repeated: int = 0) -> ReviewPayload:
     inline, summary_only = split_findings(result.findings, files)
     counts = {sev: sum(f.severity == sev for f in result.findings) for sev in SEVERITY_ORDER}
     lines = ["### AI code review", ""]
     if result.findings:
-        lines.append(f"**{len(result.findings)} finding(s):** "
+        label = "new finding(s)" if repeated else "finding(s)"  # "new" only makes sense on a later commit
+        lines.append(f"**{len(result.findings)} {label}:** "
                      f"🔴 {counts['high']} high · 🟠 {counts['medium']} medium · 🟡 {counts['low']} low")
         lines.append(f"{len(inline)} posted as inline comments"
                      + (f", {len(summary_only)} listed below (not on a line GitHub can comment on, or over the "
                         f"{MAX_INLINE_COMMENTS}-comment limit)." if summary_only else "."))
     else:
         lines.append("✅ No issues found on the changed lines.")
+    if repeated:
+        lines.append(f"_{repeated} finding(s) already reported in earlier commits are not repeated._")
     if summary_only:
         lines += ["", "#### Findings listed here instead of inline", *map(_bullet, summary_only)]
     if result.source == "static_only":
@@ -373,10 +394,54 @@ def build_review(result: ReviewResult, files: list[ChangedFile],
     return ReviewPayload(body=_cap(body), fallback_body=_cap(fallback), comments=comments)
 
 
+def finding_key_text(f: ReviewFinding, files: list[ChangedFile]) -> str:
+    """What identifies a finding across commits: the flagged line's code. Falls back to the message
+    when that line is not in the diff (then we have no code to look at)."""
+    patch = next((cf.patch for cf in files if cf.filename == f.path and cf.patch is not None), None)
+    for row, no in walk_patch(patch or ""):
+        if no == f.line and row[:1] in ("+", " "):
+            return row[1:]  # drop the diff marker (+ or space)
+    return f.message
+
+
+def _stored(f: ReviewFinding, files: list[ChangedFile]) -> StoredFinding:
+    return StoredFinding(finding_hash(f.path, finding_key_text(f, files)), f.path, f.line, f.severity, f.category)
+
+
 def submit_review(gh: Github, repo_full_name: str, pr_number: int, head_sha: str, result: ReviewResult,
-                  files: list[ChangedFile], failed_tools: list[str] | None = None) -> None:
-    """Build the review from `result` and post it on the PR."""
-    payload = build_review(result, files, failed_tools)
+                  files: list[ChangedFile], failed_tools: list[str] | None = None,
+                  store: ReviewStore | None = None) -> bool:
+    """Build the review from `result` and post it on the PR. Returns False if nothing was posted.
+
+    With a `store`, findings already reported on this PR (an earlier commit) are left out, and the
+    new ones are saved only AFTER GitHub accepted the review (a failed post must not hide a finding).
+    """
+    if store is None:
+        _post(gh, repo_full_name, pr_number, head_sha, result, files, failed_tools, 0)
+        return True
+    with store.pr_lock(repo_full_name, pr_number):  # filter -> post -> save must not interleave
+        seen = store.posted_hashes(repo_full_name, pr_number)
+        new: list[tuple[ReviewFinding, StoredFinding]] = []
+        for f in result.findings:
+            stored = _stored(f, files)
+            if stored.hash not in seen:
+                seen.add(stored.hash)  # also drops duplicates inside this one result
+                new.append((f, stored))
+        repeated = len(result.findings) - len(new)
+        if not new and (result.findings or store.has_review(repo_full_name, pr_number)):
+            logger.info("%s#%s: nothing new to report (%d already posted), no review posted",
+                        repo_full_name, pr_number, repeated)
+            return False
+        fresh = result.model_copy(update={"findings": [f for f, _ in new]})
+        _post(gh, repo_full_name, pr_number, head_sha, fresh, files, failed_tools, repeated)
+        store.record_review(repo_full_name, pr_number, head_sha, result.model or "static-analysis",
+                            result.source, result.latency_ms, [s for _, s in new])
+        return True
+
+
+def _post(gh: Github, repo_full_name: str, pr_number: int, head_sha: str, result: ReviewResult,
+          files: list[ChangedFile], failed_tools: list[str] | None, repeated: int) -> None:
+    payload = build_review(result, files, failed_tools, repeated)
     post_review(gh, repo_full_name, pr_number, head_sha, payload.body,
                 [c.model_dump() for c in payload.comments], payload.fallback_body)
 
