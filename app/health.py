@@ -11,11 +11,13 @@ from app.db import default_db_path
 
 
 def _github_app() -> str:
-    key = os.getenv("GITHUB_PRIVATE_KEY_PATH")
+    key_path = os.getenv("GITHUB_PRIVATE_KEY_PATH")
     if not os.getenv("GITHUB_APP_ID"):
         return "GITHUB_APP_ID missing"
-    if not key or not Path(key).is_file():
-        return "private key file not found"
+    if os.getenv("GITHUB_PRIVATE_KEY"):  # key given inline: its content is not inspected or echoed here
+        return "ok"
+    if not key_path or not Path(key_path).is_file():
+        return "private key missing (set GITHUB_PRIVATE_KEY or GITHUB_PRIVATE_KEY_PATH)"
     return "ok"
 
 

@@ -35,17 +35,30 @@ class ChangedFile(BaseModel):
     patch: str | None = None  # None for binary files or very large diffs
 
 
+def _private_key() -> str:
+    """The App's private key (PEM text): from GITHUB_PRIVATE_KEY, or from the file GITHUB_PRIVATE_KEY_PATH.
+
+    The inline variable exists for hosts without secret files (e.g. Railway). Web consoles often store
+    the key's line breaks as a literal backslash-n, so those are turned back into real newlines.
+    """
+    inline = os.getenv("GITHUB_PRIVATE_KEY")
+    if inline:
+        return inline.replace("\\n", "\n")
+    key_path = os.getenv("GITHUB_PRIVATE_KEY_PATH")
+    if not key_path:
+        raise RuntimeError("Set GITHUB_PRIVATE_KEY_PATH (or GITHUB_PRIVATE_KEY) in .env")
+    try:
+        return Path(key_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"Cannot read private key file at {key_path}") from exc
+
+
 def _app_auth() -> Auth.AppAuth:
     """App-level auth (App ID + private key). PyGithub turns this into a short-lived JWT."""
     app_id = os.getenv("GITHUB_APP_ID")
-    key_path = os.getenv("GITHUB_PRIVATE_KEY_PATH")
-    if not app_id or not key_path:
-        raise RuntimeError("Set GITHUB_APP_ID and GITHUB_PRIVATE_KEY_PATH in .env")
-    try:
-        private_key = Path(key_path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError(f"Cannot read private key file at {key_path}") from exc
-    return Auth.AppAuth(app_id, private_key)
+    if not app_id:
+        raise RuntimeError("Set GITHUB_APP_ID in .env")
+    return Auth.AppAuth(app_id, _private_key())
 
 
 def get_installation_client(installation_id: int) -> Github:

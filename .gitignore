@@ -22,3 +22,6 @@ venv/
 
 # Benchmark console logs (they print LLM messages; only results.json / RESULTS.md are kept)
 benchmark/.last_run.log
+
+# Local env file for `docker run --env-file` (holds secrets)
+docker.env

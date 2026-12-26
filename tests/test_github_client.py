@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -45,15 +46,33 @@ def test_get_installation_client_needs_no_network(app_env):
 def test_missing_env_raises_clear_error(monkeypatch):
     monkeypatch.delenv("GITHUB_APP_ID", raising=False)
     monkeypatch.delenv("GITHUB_PRIVATE_KEY_PATH", raising=False)
+    monkeypatch.delenv("GITHUB_PRIVATE_KEY", raising=False)
     with pytest.raises(RuntimeError, match="GITHUB_APP_ID"):
         gc._app_auth()
 
 
-def test_unreadable_key_file_raises_clear_error(monkeypatch):
+def test_missing_key_raises_clear_error(monkeypatch):
     monkeypatch.setenv("GITHUB_APP_ID", "1")
-    monkeypatch.setenv("GITHUB_PRIVATE_KEY_PATH", "does-not-exist.pem")
-    with pytest.raises(RuntimeError, match="Cannot read private key"):
+    monkeypatch.delenv("GITHUB_PRIVATE_KEY_PATH", raising=False)
+    monkeypatch.delenv("GITHUB_PRIVATE_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="GITHUB_PRIVATE_KEY"):
         gc._app_auth()
+
+
+@pytest.mark.parametrize("newlines", ["real", "escaped"])
+def test_private_key_can_be_given_inline_for_hosts_without_secret_files(app_env, monkeypatch, tmp_path, newlines):
+    pem = Path(os.environ["GITHUB_PRIVATE_KEY_PATH"]).read_text()
+    monkeypatch.delenv("GITHUB_PRIVATE_KEY_PATH")
+    # many web consoles keep a multi-line value as one line with literal \n
+    monkeypatch.setenv("GITHUB_PRIVATE_KEY", pem if newlines == "real" else pem.replace("\n", "\\n"))
+    token = gc._app_auth().token
+    assert jwt.decode(token, app_env, algorithms=["RS256"])["iss"] == "12345"
+
+
+def test_inline_key_wins_over_the_path(monkeypatch):
+    monkeypatch.setenv("GITHUB_PRIVATE_KEY_PATH", "does-not-exist.pem")
+    monkeypatch.setenv("GITHUB_PRIVATE_KEY", "PEM-TEXT")
+    assert gc._private_key() == "PEM-TEXT"  # the unreadable path is never touched
 
 
 # ---------- changed files ----------

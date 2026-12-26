@@ -1,0 +1,29 @@
+# Render Blueprint: New + -> Blueprint -> pick this repo. Secrets (sync: false) are asked for in the dashboard,
+# they are never stored in git.
+services:
+  - type: web
+    name: ai-pr-reviewer
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free                  # free services sleep after ~15 min idle: see README "Limitations"
+    healthCheckPath: /health
+    envVars:
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_PRIVATE_KEY   # paste the whole .pem text (or use a Secret File + GITHUB_PRIVATE_KEY_PATH)
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LOG_LEVEL
+        value: INFO
+    # Keeps reviews.db across deploys (needs a paid plan). Without it the dedup memory resets on every deploy.
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1

@@ -1,0 +1,21 @@
+# Keep secrets and junk OUT of the image (and out of the build context sent to the Docker daemon)
+.git
+.env
+.env.*
+!.env.example
+docker.env
+*.pem
+.tools/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.sqlite3
+.claude/
+
+# Not needed at runtime
+tests/
+benchmark/
+README.md

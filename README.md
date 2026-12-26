@@ -1,55 +1,228 @@
 # AI Pull Request Reviewer
 
-A GitHub App that reviews pull requests by combining static analysis
-(Semgrep, Bandit, gitleaks) with an LLM, and posts review comments on the PR.
+A GitHub App that reviews pull requests by combining static analysis (Semgrep, Bandit, gitleaks) with an LLM,
+and posts the result as one GitHub review: inline comments on the changed lines plus a summary.
+
+- **Static tools find, the LLM judges.** Scanners run on the changed files; the LLM confirms or rejects each
+  finding (cutting false positives) and may add bugs scanners cannot see (null dereference, off-by-one, ...).
+- **Safe by construction.** Webhooks are signature-checked, PR code is never executed, a PR cannot switch the
+  scanners off, secrets are masked before anything goes to the LLM.
+- **Degrades gracefully.** If the LLM is down or rate limited, the review still goes out with static findings.
 
 ## Status
 
-Work in progress. Project skeleton only.
+| Part | State |
+|---|---|
+| Webhook with HMAC signature check | done, tested |
+| GitHub App auth, fetch changed files, download files at the PR's head commit | done, tested against real GitHub |
+| Semgrep + Bandit + gitleaks wrappers, changed-lines filter, secret redaction | done, tested with the real tools |
+| LLM review: strict JSON, retry, static fallback | done, tested with a real LLM |
+| Big PRs: file filter and chunked LLM calls | done, tested with a fake LLM |
+| Posting: line mapping, summary, duplicate suppression across commits (SQLite) | done, tested against a real PR |
+| Rate-limit / timeout handling, JSON logs, `/health` | done, tested with mocks (no real 429 provoked) |
+| Dockerfile, `render.yaml`, `railway.toml` | written; see Limitations |
+| Benchmark (29 synthetic PRs, three setups) | done, results below |
+| **`review_pr()`, the function that chains all of the above after a webhook arrives** | **not written yet: it is still a logging stub** |
 
-## Features
-
-_TODO_
+Every box in the diagram below exists and is tested on its own. Until `review_pr()` connects them, a webhook is
+verified and acknowledged but no review is posted automatically.
 
 ## Architecture
 
-_TODO_
+```mermaid
+flowchart TD
+    GH["GitHub<br/>pull_request event"] -->|"signed webhook"| WH["FastAPI /webhook<br/>verify HMAC-SHA256"]
+    WH -->|"200 right away"| GH
+    WH -->|"background task"| RP["review_pr(repo, PR)"]
+    RP --> AUTH["GitHub App auth<br/>JWT, then installation token"]
+    AUTH --> FILES["Changed files + diffs<br/>skip lock / generated / binary<br/>max 60 files"]
+    FILES --> SCAN["Static analysis on a temp copy<br/>Semgrep, Bandit, gitleaks<br/>keep findings on changed lines only"]
+    SCAN --> LLM["LLM review in chunks<br/>confirm or reject findings, add new ones<br/>strict JSON, retry, fallback to static"]
+    LLM --> DEDUP["Drop findings already posted<br/>content hash, not line number"]
+    DB[("SQLite<br/>reviews + findings")] <--> DEDUP
+    DEDUP --> POST["pr.create_review<br/>inline comments + summary"]
+    POST --> GH
+```
 
-## Project Structure
+Code map:
 
 ```
 app/
-  main.py            # FastAPI entrypoint (webhooks)
-  github_client.py   # PyGithub wrapper
-  analyzers.py       # Semgrep / Bandit / gitleaks wrappers
-  reviewer.py        # Combines findings + LLM into review comments
-  db.py              # SQLite storage
-benchmark/           # Evaluation of review quality
-tests/               # Automated tests
-.env.example         # Template for secrets/config
-requirements.txt
+  main.py            FastAPI: /webhook (signature check, background task), /health
+  github_client.py   GitHub App auth, changed files, download at head SHA, post review (timeouts, bounded retry)
+  large_pr.py        which files to skip, splitting big diffs into LLM-sized chunks
+  analyzers.py       Semgrep / Bandit / gitleaks wrappers, Finding model, changed-lines filter
+  llm.py             provider-agnostic LLM client (OpenAI-compatible API), retry with Retry-After
+  reviewer.py        prompt, strict JSON parsing, merge, line mapping, review text, duplicate suppression
+  db.py              SQLite store: reviews and findings
+  health.py          /health checks (config only, no network)
+  logging_config.py  JSON logs with repo / PR / delivery id on every line
+rules/semgrep.yml    small offline Semgrep ruleset
+benchmark/           synthetic PRs, ground-truth labels, scoring script, results
+tests/               pytest suite
+Dockerfile, render.yaml, railway.toml, .dockerignore
 ```
 
-## Setup
+## Setup (local)
 
-_TODO_
+You need Python 3.12, git, and (to receive GitHub webhooks on your laptop) Node.js for `smee-client`.
+
+1. **Install the app.**
+   ```bash
+   git clone https://github.com/Priyasaini7604/AI-Pull-Request-Reviewer.git
+   cd AI-Pull-Request-Reviewer
+   python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+2. **Install the scanners in a separate environment** (Semgrep pins newer libraries than FastAPI here).
+   Never activate this one; the app calls the tools by path.
+   ```bash
+   python -m venv .tools
+   .tools/bin/python -m pip install -r requirements-tools.txt      # Windows: .tools\Scripts\python
+   ```
+   gitleaks is a single binary: `winget install Gitleaks.Gitleaks` or `brew install gitleaks` (tested with 8.30.1).
+3. **Create a GitHub App** (GitHub -> Settings -> Developer settings -> GitHub Apps -> New).
+   - Repository permissions: **Contents: Read-only**, **Pull requests: Read and write**. Nothing else.
+   - Subscribe to events: **Pull request**.
+   - Webhook secret: `python -c "import secrets; print(secrets.token_hex(32))"`; keep it for `.env`.
+   - Generate a private key (`.pem`) and note the App ID. Install the app on **one test repository only**.
+4. **Configure.** `cp .env.example .env` and fill it in (see the table below). `.env` and `*.pem` are git-ignored.
+5. **Receive webhooks locally.** Create a channel at https://smee.io, set it as the App's webhook URL, then
+   ```bash
+   npx smee-client --url https://smee.io/YOUR-CHANNEL --target http://localhost:8000/webhook
+   uvicorn app.main:app --reload
+   ```
+6. **Check it.** `curl localhost:8000/health` and `python -m pytest`.
 
 ## Configuration
 
-_TODO_
+Set these in `.env` locally, or in the host's dashboard when deployed. Names are exactly what the code reads;
+`.env.example` has the same list with comments.
 
-## Running Tests
+| Variable | Required | What it is |
+|---|---|---|
+| `GITHUB_WEBHOOK_SECRET` | yes | Shared secret used to verify webhook signatures. Without it every webhook is refused. |
+| `GITHUB_APP_ID` | yes | App ID from the GitHub App's General page. |
+| `GITHUB_PRIVATE_KEY_PATH` | one of the two | Path to the App's `.pem` file. |
+| `GITHUB_PRIVATE_KEY` | one of the two | The whole `.pem` text, for hosts without secret files. Wins over the path. |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | no | Any OpenAI-compatible provider (Groq, Gemini, OpenRouter, ...). If any is empty the bot posts static findings only. |
+| `LLM_JSON_MODE` | no | `false` if the provider rejects `response_format=json_object` (default `true`). |
+| `BANDIT_BIN`, `SEMGREP_BIN`, `GITLEAKS_BIN` | no | Paths to the scanners when they are not on `PATH` (the Docker image needs none). |
+| `SEMGREP_CONFIG` | no | Semgrep rules. Default: the offline `rules/semgrep.yml`; e.g. `p/security-audit` for the public registry. |
+| `DB_PATH` | no | SQLite file. Default `reviews.db` in the project folder (`/data/reviews.db` in Docker). |
+| `LOG_LEVEL`, `LOG_FORMAT` | no | `INFO` and `json` by default; `text` is easier to read while developing. |
+| `PORT` | host sets it | Port to listen on in Docker (default 8000). |
 
-_TODO_
+## Deployment
+
+The `Dockerfile` builds one image with the app **and** the three scanners (gitleaks is pinned by version and
+SHA-256). It runs as a non-root user with one uvicorn worker, listening on `$PORT`.
+
+**Try the image locally**
+
+```bash
+docker build --platform linux/amd64 -t pr-reviewer .
+docker run --rm pr-reviewer sh -c "bandit --version && semgrep --version && gitleaks version"
+docker run --rm -p 8000:8000 --env-file docker.env \
+  -v "$PWD/github-app-private-key.pem:/run/key.pem:ro" -e GITHUB_PRIVATE_KEY_PATH=/run/key.pem \
+  -v pr-reviewer-data:/data pr-reviewer
+curl localhost:8000/health
+```
+
+`docker.env` is a git-ignored file of plain `NAME=value` lines (no quotes). Do **not** copy the `*_BIN` lines from
+your `.env` into it: they hold paths from your own machine.
+
+**Render** (`render.yaml` is a Blueprint)
+
+1. Push the repository to GitHub. Never commit `.env` or the `.pem`.
+2. Render dashboard -> New -> Blueprint -> select the repository. Fill in the secrets it asks for
+   (`GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` = full `.pem` text, `LLM_*`).
+3. Wait for the build (installing Semgrep takes a few minutes), then open `https://<name>.onrender.com/health`.
+4. In the GitHub App settings, set the webhook URL to `https://<name>.onrender.com/webhook`. Delete any old
+   repository-level webhook so events are not delivered twice. Use "Recent deliveries -> Redeliver" to test.
+
+**Railway** (`railway.toml`): New Project -> Deploy from GitHub repo -> add the variables from the table
+(`GITHUB_PRIVATE_KEY` = full `.pem` text) -> generate a public domain -> set the App's webhook URL to
+`https://<domain>/webhook`. Add a Volume mounted at `/data` to keep the database.
+
+Keep it at **one instance**: the lock that stops two simultaneous reviews of one PR is in process memory.
 
 ## Benchmark
 
-_TODO_
+29 small synthetic PRs (21 contain a bug, 8 are clean, 22 labelled bugs in total), each labelled with the exact
+lines a reviewer should flag. Three setups run on every PR: **static-only** (the scanners), **LLM-only** (the LLM
+reads the diff, no scanner output) and **static+LLM** (the real pipeline). All numbers are computed by
+`benchmark/run_benchmark.py` from saved predictions; nothing is typed in by hand.
 
-## Design Decisions
+| Setup | PRs scored | TP | FP | FN | Precision | Recall | Clean PRs with a false alarm |
+|---|---|---|---|---|---|---|---|
+| static-only | 29/29 | 15 | 7 | 7 | 0.68 | 0.68 | 3/8 |
+| LLM-only | 29/29 | 22 | 3 | 0 | 0.88 | 1.00 | 2/8 |
+| static+LLM | 29/29 | 22 | 3 | 0 | 0.88 | 1.00 | 1/8 |
 
-_TODO_
+Per-PR precision / recall / false positives: [benchmark/RESULTS.md](benchmark/RESULTS.md).
 
-## Limitations & Future Work
+What the table shows: the scanners missed 7 of the 22 bugs (the 3 null dereferences, the 3 off-by-one errors and
+the path traversal), while both LLM setups found all 22. static+LLM and LLM-only have identical totals,
+so on this set the difference between them is within noise.
 
-_TODO_
+How to read it: a finding is a hit if it is in the right file within +-2 lines of a labelled bug, one hit per bug,
+extra findings are false positives. The labels, and which "clean" PRs are really clean, are my own judgement.
+One run per setup, and LLM output can differ between runs even at temperature 0. This is a small synthetic set: it
+compares the setups on these cases, it does not measure accuracy on real-world PRs.
+
+Reproduce (uses your LLM key, roughly 60 calls):
+
+```bash
+python -m benchmark.run_benchmark              # all setups; finished work is reused
+python -m benchmark.run_benchmark --no-llm     # static only, no API calls
+python -m benchmark.run_benchmark --report-only
+```
+
+## Design decisions
+
+_To be written by the author. Each bullet is a prompt: answer it in your own words._
+
+- **Webhook:** Why verify an HMAC over the raw body instead of trusting the payload? Why `compare_digest`? Why answer 200 first and review in a background task? What happens if the secret is missing?
+- **GitHub App vs personal access token:** Why an App? What do the JWT and the installation token each do, and why is the token short-lived? Why only these two permissions, and why install on a single repository?
+- **Three scanners:** Why Semgrep + Bandit + gitleaks, and why my own small offline ruleset? What does each catch that the others do not?
+- **Untrusted PR code:** Why are `.bandit`, `.semgrepignore`, `.gitleaks.toml` and inline `nosec` / `nosem` / `gitleaks:allow` ignored? Why is code never executed? What did the mutation checks show?
+- **Changed lines only:** Why filter findings to lines the PR touched? What do you lose by doing so?
+- **LLM as a judge:** Why is the LLM asked to confirm or reject findings by id instead of returning new locations? Why "if unsure, confirm"? Why can new findings only sit on added lines?
+- **Prompt injection:** Which defences are in the prompt and in the code, and which one would you trust if the prompt failed?
+- **Provider-agnostic client:** Why a one-method interface? What would switching provider involve? Why temperature 0, and why is the output still not deterministic?
+- **Fallbacks:** Why post static-only findings when the LLM fails instead of failing the review? How is a partial failure (some chunks) shown to the reader?
+- **Secrets and privacy:** What reaches the LLM provider? How are secrets masked, including those on unchanged context lines? What is still exposed?
+- **Posting the review:** Why `COMMENT` and never approve / request changes? Why does an out-of-diff finding go into the summary? What happens when GitHub answers 422?
+- **No duplicate comments:** Why hash path + code text instead of the line number? Why save to the database only after GitHub accepted the review? What does the per-PR lock protect against?
+- **SQLite:** Why SQLite and not Postgres here? What breaks first if you add workers or instances?
+- **Large PRs:** What is skipped and why? Why chunk at hunk boundaries, and why cap files and chunks? What does the reader see about what was not reviewed?
+- **Rate limits and timeouts:** Why retry GET but not POST on GitHub? Why give up when `Retry-After` is long? Why cap concurrent LLM calls?
+- **Benchmark design:** Why marker-based labels, a +-2 line tolerance, and counting an LLM failure as an error instead of "found nothing"? What would make the numbers more trustworthy?
+- **Deployment:** Why one image with the scanners, a separate virtualenv for Semgrep, a non-root user and one worker?
+
+## Limitations
+
+- **The pipeline is not connected yet.** `review_pr()` is a stub, so deployed or not, the bot does not review anything on its own until it is written. The pieces it calls are done and tested separately.
+- **The benchmark is small and self-made:** 29 synthetic PRs, my own labels, one run, LLM output varies run to run. It says little about real-world accuracy.
+- **Narrow static coverage:** Bandit only understands Python, and the offline Semgrep ruleset has just four rules. Other languages get gitleaks, Semgrep's JavaScript `eval` rule and the LLM.
+- **Your code goes to the LLM provider.** Detected secrets are masked first, but anything gitleaks does not recognise is sent as part of the diff.
+- **Skipped on purpose:** lock files, generated and binary files, files over 60 per PR, and files GitHub gives no diff for (so a huge added text file gets no secret scan). Beyond 4 chunks the AI reads no more; static findings still appear. The summary lists what was skipped.
+- **One process only.** The duplicate-review lock lives in memory; several workers or instances can still double-post.
+- **SQLite on a throwaway disk.** Without a persistent volume the "already reported" memory is lost on every deploy, so findings can be posted again.
+- **Free hosting sleeps.** A free Render service spins down when idle; the first webhook after a sleep can exceed GitHub's 10 second limit and shows as failed (use "Redeliver").
+- **Old comments stay.** When a finding is fixed the bot does not resolve or remove its earlier comment.
+- **GitHub rate limits are respected, not beaten.** A very long rate-limit wait is not waited out; that delivery needs a redeliver or a new push.
+- **The Docker image and deploy files** have not been exercised on a live Render or Railway service in this repository's history.
+
+## Future work
+
+- Write `review_pr()` and run it end to end on a sandbox repository.
+- Resolve or minimise outdated bot comments when a finding disappears.
+- A job queue (for example Redis) and Postgres, so several workers can share state and the lock.
+- Per-repository config file (ignored paths, severity threshold, enabled scanners).
+- More languages and rules: ESLint security rules, Go and Java scanners, a larger Semgrep ruleset.
+- Post fixes as GitHub "suggested changes" blocks.
+- Publish findings through the Checks API as well as review comments.
+- Evaluate on real, historical PRs with human-labelled issues, several runs, and more than one model.
+- Re-run a review on demand with a PR comment command.

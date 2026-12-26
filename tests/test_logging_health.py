@@ -187,6 +187,14 @@ def test_health_is_503_when_the_private_key_file_is_missing(healthy_env, monkeyp
     assert health().status_code == 503
 
 
+def test_health_accepts_an_inline_private_key_without_a_file(healthy_env, monkeypatch):
+    monkeypatch.delenv("GITHUB_PRIVATE_KEY_PATH")
+    assert health().status_code == 503  # no key at all
+    monkeypatch.setenv("GITHUB_PRIVATE_KEY", "-----BEGIN RSA PRIVATE KEY-----\nSECRET-KEY-BODY\n-----END RSA PRIVATE KEY-----")
+    resp = health()
+    assert resp.status_code == 200 and "SECRET-KEY-BODY" not in resp.text
+
+
 def test_health_is_503_when_the_database_folder_does_not_exist(healthy_env, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(healthy_env / "missing-dir" / "x.db"))
     resp = health()
