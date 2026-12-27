@@ -20,7 +20,7 @@ and posts the result as one GitHub review: inline comments on the changed lines 
 | Big PRs: file filter and chunked LLM calls | done, tested with a fake LLM |
 | Posting: line mapping, summary, duplicate suppression across commits (SQLite) | done, tested against a real PR |
 | Rate-limit / timeout handling, JSON logs, `/health` | done, tested with mocks (no real 429 provoked) |
-| Dockerfile, `render.yaml`, `railway.toml` | written; see Limitations |
+| Dockerfile, `render.yaml`, `railway.toml` | image builds and runs locally (all three scanners, `/health`); not yet deployed on a live host |
 | Benchmark (29 synthetic PRs, three setups) | done, results below |
 | **`review_pr()`, the function that chains all of the above after a webhook arrives** | **not written yet: it is still a logging stub** |
 
@@ -213,7 +213,7 @@ _To be written by the author. Each bullet is a prompt: answer it in your own wor
 - **Free hosting sleeps.** A free Render service spins down when idle; the first webhook after a sleep can exceed GitHub's 10 second limit and shows as failed (use "Redeliver").
 - **Old comments stay.** When a finding is fixed the bot does not resolve or remove its earlier comment.
 - **GitHub rate limits are respected, not beaten.** A very long rate-limit wait is not waited out; that delivery needs a redeliver or a new push.
-- **The Docker image and deploy files** have not been exercised on a live Render or Railway service in this repository's history.
+- **Not deployed on a live host yet.** The Docker image was built and run locally (scanners and `/health` checked), but `render.yaml` and `railway.toml` have not been used on a real Render or Railway service.
 
 ## Future work
 
