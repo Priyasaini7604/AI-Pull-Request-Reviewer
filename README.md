@@ -31,17 +31,16 @@ verified and acknowledged but no review is posted automatically.
 
 ```mermaid
 flowchart TD
-    GH["GitHub<br/>pull_request event"] -->|"signed webhook"| WH["FastAPI /webhook<br/>verify HMAC-SHA256"]
-    WH -->|"200 right away"| GH
+    GH["GitHub<br/>pull_request event"] -->|"signed webhook"| WH["FastAPI /webhook<br/>verify HMAC-SHA256<br/>answer 200 right away"]
     WH -->|"background task"| RP["review_pr(repo, PR)"]
     RP --> AUTH["GitHub App auth<br/>JWT, then installation token"]
     AUTH --> FILES["Changed files + diffs<br/>skip lock / generated / binary<br/>max 60 files"]
     FILES --> SCAN["Static analysis on a temp copy<br/>Semgrep, Bandit, gitleaks<br/>keep findings on changed lines only"]
     SCAN --> LLM["LLM review in chunks<br/>confirm or reject findings, add new ones<br/>strict JSON, retry, fallback to static"]
     LLM --> DEDUP["Drop findings already posted<br/>content hash, not line number"]
-    DB[("SQLite<br/>reviews + findings")] <--> DEDUP
     DEDUP --> POST["pr.create_review<br/>inline comments + summary"]
-    POST --> GH
+    POST --> OUT["Review appears on the pull request"]
+    DEDUP <--> DB[("SQLite<br/>reviews + findings")]
 ```
 
 Code map:
