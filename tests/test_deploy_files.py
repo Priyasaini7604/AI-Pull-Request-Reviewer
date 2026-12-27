@@ -47,6 +47,15 @@ def test_readme_has_the_requested_sections_and_a_mermaid_diagram():
     assert re.search(r"```mermaid\nflowchart TD\n.*?\n```", section("Architecture"), re.S)
 
 
+def test_readme_demo_images_exist_so_github_does_not_show_a_broken_picture():
+    images = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", section("Demo"))
+    assert images, "the Demo section should show at least one screenshot"
+    for image in images:
+        assert not image.startswith(("http://", "https://")), "keep the screenshot in the repo (docs/)"
+        assert (ROOT / image).is_file(), f"README links {image} but the file is missing - save the screenshot there"
+        assert (ROOT / image).stat().st_size < 1_000_000, f"{image} is over 1 MB, shrink it"
+
+
 def test_readme_benchmark_table_is_exactly_the_computed_one():
     results = (ROOT / "benchmark" / "RESULTS.md").read_text(encoding="utf-8").splitlines()
     start = next(i for i, line in enumerate(results) if line.startswith("| Setup"))

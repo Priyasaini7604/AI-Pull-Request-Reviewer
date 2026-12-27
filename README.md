@@ -22,10 +22,18 @@ and posts the result as one GitHub review: inline comments on the changed lines 
 | Rate-limit / timeout handling, JSON logs, `/health` | done, tested with mocks (no real 429 provoked) |
 | Dockerfile, `render.yaml`, `railway.toml` | image builds and runs locally (all three scanners, `/health`); not yet deployed on a live host |
 | Benchmark (29 synthetic PRs, three setups) | done, results below |
-| `review_pr()` chains all of the above after a webhook (stale-event check, 2 reviews at a time, never raises) | done, tested with fakes and the real scanners; first live run: see below |
+| `review_pr()` chains all of the above after a webhook (stale-event check, 2 reviews at a time, never raises) | done, tested with fakes and the real scanners; first live run: see Demo below |
 
 Each box in the diagram below is tested on its own, and `app/pipeline.py` chains them. The webhook ignores draft
 PRs (they are reviewed when marked "ready for review") and anything not sent by a GitHub App installation.
+
+## Demo
+
+A real run on a throw-away sandbox repository: a push to an open pull request triggered the webhook, the pipeline
+ran Semgrep + Bandit + gitleaks and the LLM, and the bot posted an inline comment on the risky line
+(about 50 seconds from push to review, run locally behind a smee.io tunnel).
+
+![Inline review comment on `result = eval(input())`](docs/demo-inline-comment.png)
 
 ## Architecture
 
