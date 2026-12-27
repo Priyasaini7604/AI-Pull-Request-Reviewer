@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app.health import check_health
 from app.logging_config import bind_log_context, setup_logging
-from app.reviewer import review_pr
+from app.pipeline import review_pr
 
 load_dotenv()  # reads .env into os.environ (no-op if the file is missing)
 setup_logging()  # JSON lines on stderr (LOG_LEVEL / LOG_FORMAT in .env)
@@ -19,8 +19,9 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="AI PR Reviewer")
 
-# PR actions that mean "the code changed or a PR needs (re)review"
-HANDLED_ACTIONS = {"opened", "synchronize", "reopened"}
+# PR actions that mean "the code changed or a PR needs (re)review".
+# ready_for_review: a draft was skipped when it was opened, so it must be reviewed once it is marked ready.
+HANDLED_ACTIONS = {"opened", "synchronize", "reopened", "ready_for_review"}
 
 
 def verify_signature(body: bytes, signature_header: str | None, secret: str) -> bool:
@@ -75,13 +76,25 @@ async def webhook(
             logger.info("webhook ignored", extra={"event_type": x_github_event, "action": action})
             return {"status": "ignored", "reason": f"action '{action}' not handled"}
         repo_full_name = payload["repository"]["full_name"]
-        pr_number = payload["pull_request"]["number"]
-    except (ValueError, KeyError, TypeError):
+        pull_request = payload["pull_request"]
+        pr_number = pull_request["number"]
+        head_sha = pull_request["head"]["sha"]
+        draft = bool(pull_request.get("draft", False))
+        installation_id = (payload.get("installation") or {}).get("id")
+    except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("webhook rejected: malformed payload")
         raise HTTPException(status_code=400, detail="Malformed payload")
+
+    if draft:  # unfinished work: wait for "ready_for_review"
+        logger.info("webhook ignored: draft PR", extra={"repo": repo_full_name, "pr": pr_number})
+        return {"status": "ignored", "reason": "draft pull request"}
+    if installation_id is None:
+        # Signed, but not sent by a GitHub App (e.g. an old repository-level webhook): we have no token to act with.
+        logger.warning("webhook ignored: no installation id", extra={"repo": repo_full_name, "pr": pr_number})
+        return {"status": "ignored", "reason": "not delivered by a GitHub App installation"}
 
     logger.info("webhook accepted", extra={"repo": repo_full_name, "pr": pr_number, "action": action})
 
     # Runs AFTER the response is sent, so GitHub gets its 200 well within its 10s timeout
-    background_tasks.add_task(review_pr, repo_full_name, pr_number)
+    background_tasks.add_task(review_pr, repo_full_name, pr_number, installation_id, head_sha)
     return {"status": "accepted"}

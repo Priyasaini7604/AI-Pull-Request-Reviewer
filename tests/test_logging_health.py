@@ -126,12 +126,12 @@ def test_accepted_webhook_logs_repo_pr_and_delivery_id(log_stream, monkeypatch):
 
 
 def test_background_review_logs_carry_the_delivery_id_too(log_stream, monkeypatch):
-    import app.reviewer as rv
+    import app.pipeline as pipeline
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", SECRET)
-    monkeypatch.setattr(main, "review_pr", rv.review_pr)  # the real stub, which logs inside log_context
+    monkeypatch.setattr(pipeline, "_review", lambda *a: "posted")  # the real review_pr, minus the network
     post(TestClient(main.app), pr_payload())
-    entry = next(e for e in lines(log_stream) if e["message"].startswith("review requested"))
-    assert (entry["repo"], entry["pr"], entry["delivery"]) == ("octo/repo", 7, "d-123")
+    entry = next(e for e in lines(log_stream) if e["message"] == "review started")
+    assert (entry["repo"], entry["pr"], entry["delivery"], entry["sha"]) == ("octo/repo", 7, "d-123", "abc123d")
 
 
 def test_bad_signature_is_logged_without_the_body_or_the_signature(log_stream, monkeypatch):

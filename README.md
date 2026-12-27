@@ -22,10 +22,10 @@ and posts the result as one GitHub review: inline comments on the changed lines 
 | Rate-limit / timeout handling, JSON logs, `/health` | done, tested with mocks (no real 429 provoked) |
 | Dockerfile, `render.yaml`, `railway.toml` | image builds and runs locally (all three scanners, `/health`); not yet deployed on a live host |
 | Benchmark (29 synthetic PRs, three setups) | done, results below |
-| **`review_pr()`, the function that chains all of the above after a webhook arrives** | **not written yet: it is still a logging stub** |
+| `review_pr()` chains all of the above after a webhook (stale-event check, 2 reviews at a time, never raises) | done, tested with fakes and the real scanners; first live run: see below |
 
-Every box in the diagram below exists and is tested on its own. Until `review_pr()` connects them, a webhook is
-verified and acknowledged but no review is posted automatically.
+Each box in the diagram below is tested on its own, and `app/pipeline.py` chains them. The webhook ignores draft
+PRs (they are reviewed when marked "ready for review") and anything not sent by a GitHub App installation.
 
 ## Architecture
 
@@ -48,6 +48,7 @@ Code map:
 ```
 app/
   main.py            FastAPI: /webhook (signature check, background task), /health
+  pipeline.py        review_pr(): the whole review for one PR, from webhook data to posted review
   github_client.py   GitHub App auth, changed files, download at head SHA, post review (timeouts, bounded retry)
   large_pr.py        which files to skip, splitting big diffs into LLM-sized chunks
   analyzers.py       Semgrep / Bandit / gitleaks wrappers, Finding model, changed-lines filter
@@ -198,11 +199,13 @@ _To be written by the author. Each bullet is a prompt: answer it in your own wor
 - **Large PRs:** What is skipped and why? Why chunk at hunk boundaries, and why cap files and chunks? What does the reader see about what was not reviewed?
 - **Rate limits and timeouts:** Why retry GET but not POST on GitHub? Why give up when `Retry-After` is long? Why cap concurrent LLM calls?
 - **Benchmark design:** Why marker-based labels, a +-2 line tolerance, and counting an LLM failure as an error instead of "found nothing"? What would make the numbers more trustworthy?
+- **Pipeline:** Why skip a webhook whose commit is no longer the PR's head? Why at most two reviews at once? Why refuse to post when every scanner failed, and why only log a failed review instead of commenting on the PR?
 - **Deployment:** Why one image with the scanners, a separate virtualenv for Semgrep, a non-root user and one worker?
 
 ## Limitations
 
-- **The pipeline is not connected yet.** `review_pr()` is a stub, so deployed or not, the bot does not review anything on its own until it is written. The pieces it calls are done and tested separately.
+- **Failures are only logged.** If a review fails (GitHub down, rate limit too long to wait out), nothing is posted on the PR; use "Redeliver" in the App's webhook settings or push a new commit. Nothing is lost, because findings are saved only after GitHub accepted the review.
+- **Drafts and non-App webhooks are skipped.** A draft PR is reviewed only after it is marked ready.
 - **The benchmark is small and self-made:** 29 synthetic PRs, my own labels, one run, LLM output varies run to run. It says little about real-world accuracy.
 - **Narrow static coverage:** Bandit only understands Python, and the offline Semgrep ruleset has just four rules. Other languages get gitleaks, Semgrep's JavaScript `eval` rule and the LLM.
 - **Your code goes to the LLM provider.** Detected secrets are masked first, but anything gitleaks does not recognise is sent as part of the diff.
@@ -216,7 +219,7 @@ _To be written by the author. Each bullet is a prompt: answer it in your own wor
 
 ## Future work
 
-- Write `review_pr()` and run it end to end on a sandbox repository.
+- Run the bot on a live host against a real repository for a while and tune from what it gets wrong.
 - Resolve or minimise outdated bot comments when a finding disappears.
 - A job queue (for example Redis) and Postgres, so several workers can share state and the lock.
 - Per-repository config file (ignored paths, severity threshold, enabled scanners).

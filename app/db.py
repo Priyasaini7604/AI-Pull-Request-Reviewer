@@ -98,6 +98,11 @@ class ReviewStore:
             return conn.execute("SELECT 1 FROM reviews WHERE repo=? AND pr_number=? LIMIT 1",
                                 (repo, pr_number)).fetchone() is not None
 
+    def has_review_for_commit(self, repo: str, pr_number: int, commit_sha: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute("SELECT 1 FROM reviews WHERE repo=? AND pr_number=? AND commit_sha=? LIMIT 1",
+                                (repo, pr_number, commit_sha)).fetchone() is not None
+
     def record_review(self, repo: str, pr_number: int, commit_sha: str, model: str, source: str,
                       latency_ms: int, findings: list[StoredFinding]) -> int:
         """Save one posted review and its findings in a single transaction. Returns the review id."""

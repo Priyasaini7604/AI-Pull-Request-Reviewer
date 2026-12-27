@@ -217,3 +217,9 @@ def test_static_fallback_has_no_model_but_still_records_latency(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     res = rv.llm_review([FILE_V1], [])
     assert res.source == "static_only" and res.model is None and res.latency_ms >= 0
+
+
+def test_has_review_for_commit(store):
+    store.record_review(REPO, PR, "sha1", "m", "llm", 1, [])
+    assert store.has_review_for_commit(REPO, PR, "sha1")
+    assert not store.has_review_for_commit(REPO, PR, "sha2") and not store.has_review_for_commit(REPO, PR + 1, "sha1")

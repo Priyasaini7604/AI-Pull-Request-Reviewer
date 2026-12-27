@@ -14,7 +14,6 @@ from app.db import ReviewStore, StoredFinding, finding_hash
 from app.github_client import ChangedFile, post_review
 from app.large_pr import MAX_CHUNKS, Skipped, assign_findings, chunk_files
 from app.llm import LLMClient, LLMError, get_llm_client
-from app.logging_config import log_context
 
 logger = logging.getLogger(__name__)
 
@@ -498,9 +497,3 @@ def _post(gh: Github, repo_full_name: str, pr_number: int, head_sha: str, result
     payload = build_review(result, files, failed_tools, repeated, skipped)
     post_review(gh, repo_full_name, pr_number, head_sha, payload.body,
                 [c.model_dump() for c in payload.comments], payload.fallback_body)
-
-
-def review_pr(repo_full_name: str, pr_number: int) -> None:
-    """Review one pull request. STUB: the full pipeline is wired up in a later step."""
-    with log_context(repo=repo_full_name, pr=pr_number):  # every log line below carries repo and PR
-        logger.info("review requested (stub, nothing done yet)")

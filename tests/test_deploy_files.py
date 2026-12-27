@@ -62,11 +62,12 @@ def test_design_decisions_are_left_as_prompts_for_the_author():
     assert all(line.count("?") >= 1 for line in bullets)
 
 
-def test_readme_is_honest_that_review_pr_is_not_wired_yet():
-    from app.reviewer import review_pr
-    still_a_stub = "stub" in (review_pr.__doc__ or "").lower()
-    # if the stub is replaced, this test fails and reminds you to update the Status table and Limitations
-    assert still_a_stub == ("not written yet" in README), "README and review_pr() disagree about the pipeline status"
+def test_readme_matches_the_pipeline_status():
+    import app.main as main
+    from app.pipeline import review_pr
+    assert main.review_pr is review_pr, "the webhook must call the real pipeline"
+    assert "stub" not in (review_pr.__doc__ or "").lower()
+    assert "not written yet" not in README and "is a stub" not in README, "README still says the pipeline is missing"
 
 
 def test_readme_contains_no_secret_looking_values():
