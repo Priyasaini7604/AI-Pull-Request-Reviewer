@@ -9,6 +9,8 @@ and posts the result as one GitHub review: inline comments on the changed lines 
   scanners off, secrets are masked before anything goes to the LLM.
 - **Degrades gracefully.** If the LLM is down or rate limited, the review still goes out with static findings.
 
+**Live:** [health check](https://ai-pr-reviewer-production-894a9507.up.railway.app/health) (deployed on Railway; this is a webhook service, so there is no web page to browse).
+
 ## Status
 
 | Part | State |
@@ -20,16 +22,20 @@ and posts the result as one GitHub review: inline comments on the changed lines 
 | Big PRs: file filter and chunked LLM calls | done, tested with a fake LLM |
 | Posting: line mapping, summary, duplicate suppression across commits (SQLite) | done, tested against a real PR |
 | Rate-limit / timeout handling, JSON logs, `/health` | done, tested with mocks (no real 429 provoked) |
-| Dockerfile, `render.yaml`, `railway.toml` | image builds and runs locally (all three scanners, `/health`); not yet deployed on a live host |
+| Dockerfile, `render.yaml`, `railway.toml` | image builds and runs locally; deployed on Railway and tried on a sandbox PR (`render.yaml` not tried on Render) |
 | Benchmark (29 synthetic PRs, three setups) | done, results below |
-| `review_pr()` chains all of the above after a webhook (stale-event check, 2 reviews at a time, never raises) | done, tested with fakes and the real scanners; first live run: see Demo below |
+| `review_pr()` chains all of the above after a webhook (stale-event check, 2 reviews at a time, never raises) | done, tested with fakes and the real scanners; live runs: see Demo below |
 
 Each box in the diagram below is tested on its own, and `app/pipeline.py` chains them. The webhook ignores draft
 PRs (they are reviewed when marked "ready for review") and anything not sent by a GitHub App installation.
 
 ## Demo
 
-A real run on a throw-away sandbox repository: a push to an open pull request triggered the webhook, the pipeline
+**Deployed (Railway).** A pull request on a throw-away sandbox repository added a deliberately unsafe file. The
+deployed bot posted 3 new high-severity findings as inline comments, did not repeat 1 finding already reported on
+that pull request, and listed 1 static finding the LLM dismissed as a false positive.
+
+**Local.** An earlier run on the same kind of sandbox: a push to an open pull request triggered the webhook, the pipeline
 ran Semgrep + Bandit + gitleaks and the LLM, and the bot posted an inline comment on the risky line
 (about 50 seconds from push to review, run locally behind a smee.io tunnel).
 
@@ -149,9 +155,24 @@ your `.env` into it: they hold paths from your own machine.
 4. In the GitHub App settings, set the webhook URL to `https://<name>.onrender.com/webhook`. Delete any old
    repository-level webhook so events are not delivered twice. Use "Recent deliveries -> Redeliver" to test.
 
-**Railway** (`railway.toml`): New Project -> Deploy from GitHub repo -> add the variables from the table
-(`GITHUB_PRIVATE_KEY` = full `.pem` text) -> generate a public domain -> set the App's webhook URL to
-`https://<domain>/webhook`. Add a Volume mounted at `/data` to keep the database.
+**Railway** (`railway.toml`)
+
+1. New Project -> Deploy from GitHub repo.
+2. In the service's **Variables** tab add `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` (the full
+   `.pem` text, including the `BEGIN` and `END` lines, no quotes) and `LLM_*`. Do not add
+   `GITHUB_PRIVATE_KEY_PATH` or the `*_BIN` variables.
+3. To keep the database across deploys, add a Volume mounted at `/data` and set `RAILWAY_RUN_UID=0`. Railway mounts
+   volumes as root, so the image's non-root user cannot write to them. The catch: the container, which parses code
+   written by strangers, then runs as root.
+4. Generate a public domain, open `https://<domain>/health`, then set the App's webhook URL to
+   `https://<domain>/webhook`.
+
+**If a review does not appear**
+
+- A draft PR is skipped until it is marked ready for review.
+- App settings -> Advanced -> Recent deliveries shows whether the webhook arrived; use Redeliver to retry.
+- In the deploy logs, search for `review failed`. `InvalidKeyError` means `GITHUB_PRIVATE_KEY` is not a valid key.
+  `/health` only checks that a key is set, not that it works.
 
 Keep it at **one instance**: the lock that stops two simultaneous reviews of one PR is in process memory.
 
@@ -223,11 +244,12 @@ _To be written by the author. Each bullet is a prompt: answer it in your own wor
 - **Free hosting sleeps.** A free Render service spins down when idle; the first webhook after a sleep can exceed GitHub's 10 second limit and shows as failed (use "Redeliver").
 - **Old comments stay.** When a finding is fixed the bot does not resolve or remove its earlier comment.
 - **GitHub rate limits are respected, not beaten.** A very long rate-limit wait is not waited out; that delivery needs a redeliver or a new push.
-- **Not deployed on a live host yet.** The Docker image was built and run locally (scanners and `/health` checked), but `render.yaml` and `railway.toml` have not been used on a real Render or Railway service.
+- **Only lightly run live.** Deployed on Railway and tried on a sandbox repository; `render.yaml` has not been used on a
+  real Render service.
 
 ## Future work
 
-- Run the bot on a live host against a real repository for a while and tune from what it gets wrong.
+- Run the bot against a real, active repository for a while and tune from what it gets wrong.
 - Resolve or minimise outdated bot comments when a finding disappears.
 - A job queue (for example Redis) and Postgres, so several workers can share state and the lock.
 - Per-repository config file (ignored paths, severity threshold, enabled scanners).
